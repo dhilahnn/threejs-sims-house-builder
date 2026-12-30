@@ -4,21 +4,22 @@
 //
 // Data baru:
 //   d.atap = { ada, warna, gaya: 'limas' | 'pelana' | 'datar', kemiringan: .5-1.6, arah: 'x' | 'z', jendela: [{ sisi, geser, lebar }] }
+//   d.atap.dormer = { n: 0-4, sisi: 'dua' | 'depan' | 'belakang' }: jendela atap yang menyesuaikan diri saat rumah berubah (tanpa d.atap.jendela)
 //   d.dinding[k].t = salah satu kunci BUKAAN atau PAGAR
 //   jenis selebar 2 m memakai sel k, dan sel berikutnya (x + 1 untuk 'h', z + 1 untuk 'v') diberi t: 'sambung'
 import * as THREE from 'three';
 import { KAV } from '../dunia.js';
 import { Rumah, TL, TD, TEB, POLA_DINDING } from '../rumah.js';
-import { atap, segmen, lebarSegmen, BUKAAN, PAGAR } from './struktur.js';
+import { atap, segmen, lebarSegmen, sayapAtap, pisahRumah, BUKAAN, PAGAR } from './struktur.js';
 
 export const LAMA = { jendela: 'jendela_silang', pintu: 'pintu_kayu', lengkung: 'lengkung_kecil' };
 const jenis = t => LAMA[t] ?? t;
 const kode = p => (POLA_DINDING[p] || [10])[0];
 const urai = k => { const [t, x, z] = k.split(','); return [t, +x, +z]; };
-const berikut = k => { const [t, x, z] = urai(k); return t === 'h' ? `h,${x + 1},${z}` : `v,${x},${z + 1}`; };
+export const berikut = k => { const [t, x, z] = urai(k); return t === 'h' ? `h,${x + 1},${z}` : `v,${x},${z + 1}`; };
 export const lebarJenis = t => lebarSegmen(jenis(t));
 export const iniPagar = t => t in PAGAR;
-const sebelum = k => { const [t, x, z] = urai(k); return t === 'h' ? `h,${x - 1},${z}` : `v,${x},${z - 1}`; };
+export const sebelum = k => { const [t, x, z] = urai(k); return t === 'h' ? `h,${x - 1},${z}` : `v,${x},${z - 1}`; };
 /** Jenis yang benar-benar digambar: pasangan 2 m yang tinggal separuh menjadi tembok biasa. */
 export function jenisDi(D, k) { const t = jenis(D[k].t); if (t === 'sambung') return D[sebelum(k)] && lebarJenis(D[sebelum(k)].t) === 2 ? t : 'tembok'; return lebarSegmen(t) === 2 && D[berikut(k)]?.t !== 'sambung' ? 'tembok' : t; }
 
@@ -33,13 +34,24 @@ export function pasangJenis(dinding, k, t) {
   return true;
 }
 
-const asli = { cariDalam: Rumah.prototype.cariDalam };
+/** Jendela atap merata di lereng sayap terbesar. 'depan' = selatan atau timur. */
+export function dormerRata(sel, { arah, dormer }) {
+  if (!dormer?.n || !sel.size) return undefined;
+  const r = pisahRumah(sel).map(g => sayapAtap(g)[0]).sort((p, q) => (q.x1 - q.x0) * (q.z1 - q.z0) - (p.x1 - p.x0) * (p.z1 - p.z0))[0], w = r.x1 - r.x0, d = r.z1 - r.z0;
+  const datar = (arah ?? (w >= d ? 'x' : 'z')) === 'x', L = datar ? w : d, n = Math.min(dormer.n, Math.floor(L / 2.2)), [depan, belakang] = datar ? ['selatan', 'utara'] : ['timur', 'barat'];
+  const sisi = dormer.sisi === 'depan' ? [depan] : dormer.sisi === 'belakang' ? [belakang] : [depan, belakang];
+  return sisi.flatMap(s => Array.from({ length: n }, (_, i) => ({ sisi: s, geser: (i + .5) / n * L - L / 2 })));
+}
+
+const asli = { cariDalam: Rumah.prototype.cariDalam, perbaruiPandang: Rumah.prototype.perbaruiPandang };
 Object.assign(Rumah.prototype, {
   // pagar dan dinding setengah tidak menutup ruangan
   cariDalam() { const d = this.d; this.d = { ...d, dinding: Object.fromEntries(Object.entries(d.dinding).filter(([, w]) => !iniPagar(w.t))) }; try { asli.cariDalam.call(this); } finally { this.d = d; } },
+  // alat Atap di Mode Bangun memperlihatkan atapnya
+  perbaruiPandang(arah, lihatDalam) { asli.perbaruiPandang.call(this, arah, lihatDalam && !this.tampilAtap); },
   susunAtap() {
     const G = this.mulai(), a = this.d.atap;
-    if (a.ada && this.dalam.size) atap({ sel: this.dalam, gaya: a.gaya ?? 'limas', warna: a.warna, kemiringan: a.kemiringan ?? 1, arah: a.arah, jendela: a.jendela, dinding: this.d.dinding, kodePola: kode, x0: KAV.x0, z0: KAV.z0, dasar: TL + TD, lantai: TL, ke: G });
+    if (a.ada && this.dalam.size) atap({ sel: this.dalam, gaya: a.gaya ?? 'limas', warna: a.warna, kemiringan: a.kemiringan ?? 1, arah: a.arah, jendela: a.jendela ?? dormerRata(this.dalam, a), dinding: this.d.dinding, kodePola: kode, x0: KAV.x0, z0: KAV.z0, dasar: TL + TD, lantai: TL, ke: G });
     this.jadi(G, 'atapM').visible = this.nyalaAtap;
   },
   susunDinding() {
