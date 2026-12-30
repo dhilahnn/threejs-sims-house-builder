@@ -14,6 +14,6 @@ export default defineConfig({
     // `// @vitest-environment jsdom` comment.
     environment: 'node',
     globals: false,
-    include: ['app/**/*.test.{ts,tsx}', 'components/**/*.test.{ts,tsx}'],
+    include: ['game-bangun/**/*.test.ts', 'app/**/*.test.{ts,tsx}', 'components/**/*.test.{ts,tsx}'],
   },
 });
